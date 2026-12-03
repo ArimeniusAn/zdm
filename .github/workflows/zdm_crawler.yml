@@ -1,16 +1,32 @@
 name: zdm_crawler
 
+# 本文件相对于上游 lx1169732264/zdm 的改动（2026-12-03）：
+# 1. 启用 schedule，沿用作者实测在跑的 "7,27,47"（避开整点，降低被调度器延迟的概率）
+# 2. maxPageSize 10 -> 15，弥补 Actions 实际执行频率远低于 cron 设定导致的漏抓
+# 3. minComments 2 -> 3，MIN_PUSH_SIZE 20 -> 8，detail false -> true
+# 4. COMMIT_THRESHOLD 50 -> 100，减少无意义提交
+# 5. 修复 workflow_dispatch 的布尔输入比较（原写法 'true' 是字符串，勾选后不生效）
+# 6. 新增 concurrency，避免定时与手动触发并发写 database.db 导致 push 冲突
+
 on:
-  #将下面两行代码取消注释
-  #schedule:
-    #- cron: "0/15 * * * *"
+  schedule:
+    # 每 20 分钟；实测 Actions 会大幅延迟（作者 fork 的中位间隔约 5.8 小时）
+    - cron: "7,27,47 * * * *"
   workflow_dispatch:
     inputs:
       # 这个是手动触发工作流界面上的选项, 选择True时,即使未满足COMMIT_THRESHOLD提交阈值,也会生成提交记录
       should_commit:
         description: '立即生成提交记录'
         type: boolean
-        default: False
+        default: false
+
+concurrency:
+  group: zdm-crawler
+  cancel-in-progress: false
+
+# 让内置 GITHUB_TOKEN 具备提交 database.db 的权限（省掉手动建 PAT）
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -63,13 +79,13 @@ jobs:
     - name: main logic
       env:
         #爬取数据时的最大翻页数量
-        maxPageSize: 10
+        maxPageSize: 15
         # 点值的数量>minVoted,才会被推送,填0为都推送
         minVoted: 10
         # 评论的数量>minComments,才会被推送,填0为都推送
-        minComments: 2
+        minComments: 3
         # 优惠信息数量>MIN_PUSH_SIZE就会发邮件,否则积累到下一次触发任务再决定是否推送. 不建议填太小的数字,避免邮件太多了
-        MIN_PUSH_SIZE: 20
+        MIN_PUSH_SIZE: 8
         # 邮箱的smtp服务器地址(示例给出的是qq邮箱的配置,非qq邮箱需要进行修改)
         emailHost: smtp.qq.com
         # 邮箱smtp服务端口
@@ -81,14 +97,14 @@ jobs:
         # WxPusher极简推送模式的spt 为空代表不进行Wx推送
         spt: ${{secrets.spt}}
         # true:下载阶段打印出详细信息(待推送的优惠信息列表,过滤时使用的黑白词),因文本量比较大,在调通项目后可以改为false
-        detail: false
+        detail: true
       run: java -jar zdm.jar
     # 检查数据库中新增行数是否超过提交阈值
     - name: check database changes
       id: commit_check
       env:
         # 提交阈值,0代表每次运行都会生成commit记录
-        COMMIT_THRESHOLD: 50
+        COMMIT_THRESHOLD: 100
       run: |
         LAST_COUNT=${{ steps.db_copy.outputs.last_count }}
         CURRENT_COUNT=$(sqlite3 database.db "SELECT COUNT(*) FROM ZDM;")
@@ -100,14 +116,15 @@ jobs:
         cp database.db database_old.db
     # 保存已推送和暂未推送的优惠信息
     - name: git add files
-      if: steps.commit_check.outputs.should_commit == 'true' || inputs.should_commit == 'true'
+      if: steps.commit_check.outputs.should_commit == 'true' || inputs.should_commit == true
       run: |
         git add database.db
     - name: commit & push
-      if: steps.commit_check.outputs.should_commit == 'true' || inputs.should_commit == 'true'
+      if: steps.commit_check.outputs.should_commit == 'true' || inputs.should_commit == true
       uses: actions-go/push@master
       with:
         author-email: 'actions@github.com'
         author-name: 'GitHub Actions'
         commit-message: 'update articles'
-        token: ${{secrets.GIT_TOKEN}}
+        # 优先用自定义 GIT_TOKEN(如果建了)，否则回落到内置 GITHUB_TOKEN
+        token: ${{ secrets.GIT_TOKEN || secrets.GITHUB_TOKEN }}
