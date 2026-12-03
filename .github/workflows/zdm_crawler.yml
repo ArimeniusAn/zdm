@@ -86,8 +86,8 @@ jobs:
         minComments: 5
         # 优惠信息数量>MIN_PUSH_SIZE就会发邮件,否则积累到下一次触发任务再决定是否推送. 不建议填太小的数字,避免邮件太多了
         MIN_PUSH_SIZE: 10
-        # 邮箱的smtp服务器地址(Gmail 走 SSL 465; 代码里 ssl.enable 是硬编码的, 不能用 587)
-        emailHost: smtp.gmail.com
+        # 邮箱的smtp服务器地址(163 走 SSL 465; 代码里 ssl.enable 是硬编码的, 不能用非 SSL 端口)
+        emailHost: smtp.163.com
         # 邮箱smtp服务端口
         emailPort: 465
         # 接收优惠信息的邮箱 为空代表不进行邮箱推送
